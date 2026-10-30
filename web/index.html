@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>HappySecret — Share a secret.</title>
+  <meta name="description" content="Share encrypted, expiring secrets. For humans and agents.">
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/style.css"><script type="module" src="/app.js"></script>
+</head>
+<body>
+  <header class="header"><a class="brand" href="/" aria-label="HappySecret home"><img src="/favicon.svg" width="28" height="28" alt="">happysecret</a></header>
+  <main>
+    <section class="intro"><h1>Share a secret.</h1><p>For humans and agents. Encrypted, with an expiry.</p></section>
+    <section class="card" aria-label="Share a secret">
+      <form id="create-form">
+        <label class="input-title" for="message">Secret</label>
+        <div class="textarea-wrap"><textarea id="message" rows="5" required placeholder="A password, a private note…" spellcheck="false" autocomplete="off" autocapitalize="off" dir="auto" aria-describedby="size-note"></textarea><div class="textarea-footer"><span id="size-note">0 / 32 KiB</span></div></div>
+        <div class="options"><div class="field"><label for="expiry">Expires in</label><select id="expiry"><option value="3600">1 hour</option><option value="86400" selected>1 day</option><option value="259200">3 days</option><option value="604740">7 days</option><option value="custom">Choose date & time</option></select></div><div class="field"><label for="views">Reveals</label><select id="views"><option value="1">Once</option><option value="3">3 times</option><option value="5">5 times</option><option value="10">10 times</option><option value="100">100 times</option></select></div></div>
+        <div class="field custom-date" id="custom-expiry" hidden><label for="expiry-date">Local date & time · within 7 days</label><input type="datetime-local" id="expiry-date"></div>
+        <button class="button primary" id="create-button" type="submit">Create secret link</button>
+      </form>
+      <section id="created-panel" hidden aria-labelledby="created-title"><h2 id="created-title">Ready to share.</h2><p class="panel-copy">Anyone with this link can reveal the secret.</p><label class="sr-only" for="share-link">Your secret link</label><input id="share-link" class="link-input" readonly spellcheck="false" autocomplete="off"><button class="button primary" id="copy-link" type="button">Copy link</button><p class="details" id="created-details"></p><button class="text-button" id="another" type="button">Create another</button></section>
+      <section id="reveal-panel" hidden aria-labelledby="reveal-title"><h2 id="reveal-title">A secret for you.</h2><p class="panel-copy" id="reveal-description">A view is used only when you reveal.</p><button class="button primary" id="reveal-button" type="button">Reveal secret</button><div id="revealed-content" hidden><label class="sr-only" for="revealed-message">Decrypted secret</label><textarea id="revealed-message" rows="5" readonly spellcheck="false" autocomplete="off" dir="auto"></textarea><button class="button primary" id="copy-secret" type="button">Copy secret</button><p class="details" id="remaining-details"></p></div><a href="/" class="text-button">Share a secret</a></section>
+      <p id="feedback" class="feedback" role="status" aria-live="polite" hidden></p>
+    </section>
+    <section class="terminal-section" aria-labelledby="terminal-title"><div class="section-heading"><h2 id="terminal-title">Or use npx</h2><span>Node.js 22+ & npm</span></div><div class="terminal"><div class="terminal-top"><div class="tabs" role="group" aria-label="Command type"><button id="tab-send" type="button" aria-pressed="true">Send</button><button id="tab-receive" type="button" aria-pressed="false">Reveal</button></div><button id="copy-command" class="terminal-copy" type="button">Copy command</button></div><pre tabindex="0" aria-label="Terminal command"><code id="command">Loading command…</code></pre><p class="terminal-hint" id="command-hint">Reads secret.txt. Encrypts locally.</p></div></section>
+  </main>
+  <footer><details><summary>Privacy</summary><p>Encrypted on your device with AES-256-GCM. The full link holds the key. Revealing uses a view, even if decryption or delivery fails. Recipients can save copies. Expiry removes active ciphertext, not backups. No independent security audit.</p></details><a href="/llms.txt">Agent docs ↗</a></footer>
+</body>
+</html>

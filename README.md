@@ -1,72 +1,114 @@
 # HappySecret
 
-Client-encrypted, expiring text sharing on Cloudflare Workers. No accounts.
+A small, account-free way to share encrypted, expiring text. One Go binary includes the website, API, and an npm package that people and agents can run on demand with `npx`.
 
-**Public test deployment:** https://happysecret.happysecret-renedotdev.workers.dev
+Passwords are encrypted **on the sender’s device** using AES-256-GCM. The server receives only ciphertext. The key is held in the sharing link’s `#fragment` and is never included in upload or retrieval requests.
 
-Plaintext is encrypted on the sender's device with AES-256-GCM. A random 256-bit key lives in the URL fragment and is never included in the upload or retrieval request. An explicit reveal releases ciphertext and atomically consumes a view. Final views remove encrypted content from active storage; expiry is enforced on every retrieval and deletion is scheduled with an alarm.
+## Run
 
-## Stack
-
-- Static HTML/CSS and native browser JavaScript modules, with no frontend dependencies or external scripts.
-- TypeScript Cloudflare Worker and SQLite-backed Durable Objects using the transactional key-value API.
-- Shared native Web Crypto implementation for browser and Node.js CLI.
-- Node's built-in test runner plus live integration tests against the deployed Worker.
-
-The small frontend needs no framework or bundling step. Wrangler bundles the TypeScript Worker and uploads static assets. Workers KV is intentionally not used: its eventual consistency cannot enforce a strict one-time view counter by itself.
-
-## Use from a terminal
-
-Node.js 22 or later; no npm packages needed. Review `public/happysecret.mjs` and `public/crypto.js`, then run:
+Requires Go 1.24+ to build. The resulting binary has no runtime dependencies, external assets, or Cloudflare services.
 
 ```sh
-node public/happysecret.mjs create --expires 1h --views 1 < secret.txt
-node public/happysecret.mjs get 'https://host/s/<id>#<key>'
+mkdir -p dist
+go build -o dist/happysecret .
+./dist/happysecret -addr 127.0.0.1:8080 -data ./data
 ```
 
-Creation prints the full sharing URL; retrieval prints plaintext and uses one view. Set `HAPPYSECRET_URL` or pass `--server https://host` to create on another instance.
+Open `http://localhost:8080`. The website works in current browsers with Web Crypto; production requires HTTPS. Run the binary behind a TLS reverse proxy, preserving the public Host header. Use `-addr :8080` when the server needs to accept external connections. Do not put a cache in front of secret API requests.
 
-## API and protocol
+The previous Cloudflare deployment has been removed. This repository does not deploy or publish anything automatically.
 
-See `/api` for the readable guide and `/llms.txt` (also `/llm.txt`) for agent discovery.
+## Share from the website
 
-- `PUT /api/v1/secrets/{id}`: create, returns 201. Caller generates an unguessable 64-character lowercase hex ID.
-- `POST /api/v1/secrets/{id}/consume`: release the encrypted envelope and reduce remaining views, or return 410.
-- `GET /s/{id}#<key>`: browser reveal page. GET/HEAD never consume a view.
+Enter text, choose an expiration and reveal limit, and copy the link. The default is one reveal within one day. A recipient must explicitly reveal the secret: opening or previewing the page does not consume it.
 
-AES-256-GCM uses a fresh 32-byte key and 12-byte nonce. The tag is 16 bytes, appended to ciphertext. Nonce and packed ciphertext use standard base64; fragment key uses unpadded base64url. Additional authenticated data is exactly UTF-8 `happysecret:v1:{id}:{expiresAt}:{maxViews}` (no newline). Timestamp must use UTC ISO 8601 with milliseconds. `maxViews` defaults to 1. See `public/crypto.js` for the reference implementation.
+One page handles creation and reveal and shows copyable terminal commands for the current server.
 
-Limits: 32 KiB plaintext, 64 KiB JSON, 1–100 views, expiry within 7 days, 30 creation attempts per IP/minute per Cloudflare location. View consumption is not idempotent: failed decryption, lost responses, and retries can use views. Cross-origin browser API calls are blocked.
+## Run with npx
 
-## Verify and deploy
+Node.js 22+ and npm are needed **only on machines using npx**, not on the Go server. No global CLI installation or npm account is needed.
+
+The binary builds a small npm-compatible archive from its embedded client files. `GET /client.json` returns its content-addressed `packagePath`. npm downloads this package from HappySecret into its cache and runs its `happysecret` command. There are no client dependencies or installation scripts.
+
+The website displays complete commands. For a local instance, obtain the package path and use it like this:
 
 ```sh
-npm ci
-npm run check
-npm test
-npm run build
+PACKAGE_PATH=$(curl -fsS http://localhost:8080/client.json | node -pe 'JSON.parse(require("fs").readFileSync(0,"utf8")).packagePath')
+
+# Encrypt text from stdin. Prints only the complete sharing link.
+npx --yes --package="http://localhost:8080$PACKAGE_PATH" happysecret create \
+  --server http://localhost:8080 --expires 1h --views 1 < secret.txt
+
+# Uses one view and writes the decrypted text to stdout.
+npx --yes --package="http://localhost:8080$PACKAGE_PATH" happysecret get \
+  'http://localhost:8080/s/<id>#<key>'
 ```
 
-To self-host, remove or replace `account_id` in `wrangler.jsonc`, set a unique Worker name, and authenticate to your own Cloudflare account:
+Production commands use an HTTPS origin. The client permits HTTP only for localhost/loopback development. Creation also accepts `HAPPYSECRET_URL` instead of `--server`. Expiry durations use `s`, `m`, `h`, or `d`, up to seven days.
+
+The complete link is a bearer credential. Command arguments, terminal history, tool logs, and decrypted stdout can expose it or its contents. Do not send passwords or complete links into a model context or unrelated service without authorization. A custom integration can import `client/crypto.mjs` and pass values directly to another process instead of printing them.
+
+### Publishing later
+
+`client/` is a standalone npm package with `package.json`, an executable entry point, and the shared encryption module. If you later want to publish it, choose an available package name, update its metadata, and publish that directory. The server-hosted npx path does not require registry publication. Nothing is published by a build.
+
+## API and agents
+
+`/llms.txt` (also `/llm.txt`) describes discovery, the exact encryption protocol, and safe consumption behavior.
+
+| Method | Path | Result |
+| --- | --- | --- |
+| PUT | `/api/v1/secrets/{id}` | Store an encrypted envelope; 201 on success |
+| POST | `/api/v1/secrets/{id}/consume` | Return ciphertext and atomically use one view |
+| GET / HEAD | `/s/{id}` | Show reveal page; uses no view |
+| GET | `/client.json` | Discover the current npm package path |
+| GET | `/client/<hash>.tgz` | Download the embedded npx package |
+| GET | `/healthz` | Process health |
+
+IDs are 32 random bytes encoded as 64 lowercase hex characters, generated by the client. The encryption key is a fresh random 32-byte key, encoded as 43-character unpadded base64url after `#` in the link.
+
+An encrypted envelope looks like:
+
+```json
+{
+  "v": 1,
+  "algorithm": "aes-256-gcm",
+  "nonce": "<standard base64 of 12 random bytes>",
+  "ciphertext": "<standard base64 of ciphertext followed by a 16-byte authentication tag>",
+  "expiresAt": "<UTC ISO 8601 timestamp with milliseconds>",
+  "maxViews": 1
+}
+```
+
+Additional authenticated data is exactly UTF-8 `happysecret:v1:{id}:{expiresAt}:{maxViews}` with no newline. `maxViews` defaults to 1 when omitted. A consume response adds `remainingViews`, which is not part of the authenticated data. `client/crypto.mjs` is the reference implementation shared by the website and npx client. The v1 wire protocol is compatible with the previous implementation.
+
+Limits: 32 KiB of UTF-8 text, 64 KiB of JSON, 1–100 reveals, expiry within seven days, 30 creation attempts per connected IP per minute. Errors: 400 invalid input, 403 cross-origin request, 405 wrong method, 409 reserved ID, 410 unavailable, 429 rate limit, 500 storage failure. Missing, expired, and exhausted secrets all return 410.
+
+Consumption is **not idempotent**. A failed decryption, lost response, or retry can spend a view. Clients never retry automatically. There is no existence-check endpoint.
+
+## Storage and operation
+
+- Encrypted records are persisted in the `-data` directory with private file permissions. Keep that directory on a persistent local volume.
+- View updates use atomic file replacement and file/directory synchronization before releasing ciphertext. Concurrent requests are serialized, and view counts survive restart. Storage failures return no ciphertext.
+- One server process owns a data directory. An operating-system lock rejects a second process using it and is released automatically on exit. Supported build targets: Linux, macOS, and the BSDs listed in `lock_unix.go`.
+- Expiry is enforced on every reveal. Cleanup runs on startup and every minute, removes expired ciphertext, and removes collision tombstones seven days after expiry. Final consumption removes ciphertext immediately from the active record.
+- The server has no analytics, third-party scripts, external fonts, accounts, or request logging. Your reverse proxy and hosting provider may log traffic metadata.
+- The rate limit uses the directly connected IP and deliberately ignores untrusted forwarding headers. Behind a reverse proxy, add per-client rate limits there; the application limit is then shared by connections from that proxy. It is not a global quota or cost cap.
+- There is no independent security audit. A compromised client, server-delivered code, or complete link can expose a secret. Review the client before trusting it. Recipients can keep copies; deletion is not guaranteed physical erasure from disks or backups.
+
+## Verify
 
 ```sh
-npx wrangler login
-npm run deploy
-node tests/live.mjs https://your-worker.your-subdomain.workers.dev
+make build
+make test
 ```
 
-The first deployment creates the Durable Object class using the configured migration. A `workers.dev` subdomain must be enabled on the account. No database provisioning, domain purchase, API secret, or third-party service is required. Change the default server in the CLI/API guide and the source links when forking.
+Go tests cover concurrent reveal limits, durable consumption across restarts, process locking, expiry/cleanup, validation, rate limits, security headers, embedded assets, and the npm archive. Node tests check encryption interoperability and authentication against modified ciphertext, IDs, metadata, and keys. End-to-end client tests launch the built binary and exercise the actual npx package, including creation and retrieval.
 
-For optional local development, `npm run dev` starts Wrangler. Development and live storage are separate. This initial release is tested directly against its public deployment; no local preview server is needed.
+The Go server uses only the standard library. `CGO_ENABLED=0 go build` produces a single portable binary for the selected platform, including all website and client assets. Cross-compile, for example:
 
-## Privacy and operations
+```sh
+GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -o dist/happysecret-linux-amd64 .
+```
 
-- A full link is a bearer secret. Recipients can keep copies, and the view count cannot revoke them.
-- Source visibility does not prove deployed code; a compromised site/device can capture plaintext or keys. A reviewed local CLI reduces dependence on delivered browser code.
-- Active ciphertext is removed on its final view or an expiry alarm. Expired records are inaccessible even if an alarm is delayed.
-- Collision tombstones are deleted 7 days after expiry. Deletion is not a guarantee of instant physical erasure from provider backups/recovery systems.
-- Application request logs/observability are disabled. Cloudflare still processes traffic metadata. There are no analytics, third-party fonts, cookies, or advertising scripts.
-- Creation rate limits help with abuse but are not a global quota or cost cap. Review account limits and protection before larger-scale production use.
-- Initial public test release; no independent security audit. Use test values while evaluating.
-
-See `/security` for the end-user explanation. MIT licensed.
+MIT licensed.

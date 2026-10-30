@@ -1,0 +1,46 @@
+# HappySecret
+
+Temporary encrypted text exchange. No accounts or API keys. Encrypt and decrypt locally.
+
+## Run on demand
+GET /client.json returns {"packagePath":"/client/<content-hash>.tgz"}.
+The Go binary serves this dependency-free npm package. Node.js 22+ and npm required.
+Replace ORIGIN below with this service's origin and <packagePath> with the returned path (concatenate directly):
+
+npx --yes --package=ORIGIN<packagePath> happysecret create --server ORIGIN --expires 1h --views 1 < secret.txt
+npx --yes --package=ORIGIN<packagePath> happysecret get 'ORIGIN/s/<id>#<key>'
+
+Do not add an extra slash: packagePath already starts with /.
+Creation reads stdin and prints only a complete sharing link. Retrieval prints plaintext and consumes one view.
+No global installation. npm downloads the package to its cache; review the client before trusting it.
+Source: /crypto.mjs (shared encryption implementation). Package contains package.json, run.mjs, crypto.mjs, README.md, and LICENSE.
+Use HTTPS; the client permits HTTP only for localhost development.
+
+## Create via HTTP
+1. Generate a cryptographically random 32-byte ID, encode as 64 lowercase hex characters.
+2. Generate a fresh random 32-byte AES key and fresh random 12-byte nonce.
+3. Choose expiresAt in canonical UTC ISO 8601 with milliseconds; future, at most 7 days away.
+4. Choose maxViews 1..100, default 1.
+5. Encrypt UTF-8 plaintext with AES-256-GCM and a 128-bit tag.
+   Additional authenticated data: exact UTF-8 happysecret:v1:{id}:{expiresAt}:{maxViews} with no newline.
+6. PUT /api/v1/secrets/{id} with Content-Type: application/json:
+   {"v":1,"algorithm":"aes-256-gcm","nonce":"<standard base64>","ciphertext":"<standard base64 ciphertext + 16-byte tag>","expiresAt":"<timestamp>","maxViews":1}
+7. Expect 201 with {id,path,expiresAt,maxViews}.
+8. Compose origin + path + '#' + unpadded base64url(key). The key is 43 characters.
+Never send plaintext or the key to the API, to a model, or to an unrelated service without authorization.
+
+## Consume
+Opening GET /s/{id} or HEAD does not consume. No existence-check endpoint exists.
+Only POST /api/v1/secrets/{id}/consume releases ciphertext and uses a view.
+200 returns the envelope with remainingViews. Decrypt locally using the key from the link and original AAD.
+Do not include remainingViews in AAD. Never automatically retry consumption: lost responses or failed decryption still use a view.
+Validate the complete key before consumption. Treat the complete link and decrypted output as sensitive.
+A full link in tool calls, command arguments, or logs can expose the secret. Recipients can save copies.
+
+## Limits and errors
+32 KiB UTF-8 plaintext, 64 KiB JSON, 1–100 views, expiry within 7 days.
+30 creation attempts per connected IP per minute per server process.
+400 invalid envelope; 403 cross-origin; 405 wrong method; 409 ID reserved; 410 unavailable; 429 wait at least one minute.
+IDs remain reserved until 7 days after expiry. Never overwrite or use human-chosen IDs.
+Cross-origin browser API calls are blocked; CLI requests need no Origin header.
+No independent audit. Deletion affects active storage, not physical erasure from backups.

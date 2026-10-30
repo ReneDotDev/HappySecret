@@ -1,0 +1,9 @@
+{
+  "name": "happysecret-client",
+  "version": "1.0.0",
+  "description": "Encrypt and reveal HappySecret links locally, without a global installation",
+  "type": "module",
+  "bin": { "happysecret": "run.mjs" },
+  "engines": { "node": ">=22" },
+  "license": "MIT"
+}
