@@ -37,6 +37,9 @@ Do not include remainingViews in AAD. Never automatically retry consumption: los
 Validate the complete key before consumption. Treat the complete link and decrypted output as sensitive.
 A full link in tool calls, command arguments, or logs can expose the secret. Recipients can save copies.
 
+## Destroy
+DELETE /api/v1/secrets/{id} removes active ciphertext and all remaining views. It returns 204 even if already unavailable, and may safely be retried. Anyone with the ID can destroy the secret. The ID remains reserved.
+
 ## Limits and errors
 32 KiB UTF-8 plaintext, 64 KiB JSON, 1–100 views, expiry within 7 days.
 30 creation attempts per connected IP per minute per server process.

@@ -147,6 +147,25 @@ func (s *store) consume(id string) (envelope, int, error) {
 	}
 	return e, r.Remaining, nil
 }
+
+// Destroy retains the reservation so a previously shared ID cannot be reused.
+func (s *store) destroy(id string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	r, err := s.read(id)
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if r.Envelope == nil {
+		return nil
+	}
+	r.Envelope = nil
+	r.Remaining = 0
+	return s.write(id, r)
+}
 func (s *store) cleanup() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()

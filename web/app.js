@@ -120,10 +120,23 @@ if (match) {
       $('revealed-message').value = plaintext; $('revealed-content').hidden = false;
       $('reveal-title').textContent = 'Secret revealed.'; $('reveal-description').textContent = 'Save it before leaving.';
       $('remaining-details').textContent = envelope.remainingViews === 0 ? 'Last reveal. Encrypted content removed.' : `${envelope.remainingViews} reveals left · Expires ${new Date(envelope.expiresAt).toLocaleString()}`;
+      if (envelope.remainingViews === 0) { $('destroy-secret').disabled = true; $('destroy-secret').textContent = 'Secret already destroyed'; }
       clearLink(); $('copy-secret').focus();
     } catch (error) {
       notify(error.name === 'TimeoutError' || error.message === 'Failed to fetch' ? 'Connection interrupted. A view may have been used. Retrying can use another.' : error.message, true);
       button.disabled = false; button.textContent = 'Try to reveal again';
+    }
+  });
+  $('destroy-secret').addEventListener('click', async () => {
+    const button = $('destroy-secret'); button.disabled = true; button.textContent = 'Destroying…'; notify('');
+    try {
+      const response = await fetch(`/api/v1/secrets/${id}`, { method: 'DELETE', cache: 'no-store', referrerPolicy: 'no-referrer', signal: AbortSignal.timeout(20000), redirect: 'error' });
+      if (!response.ok) await responseJson(response);
+      button.textContent = 'Secret destroyed';
+      $('remaining-details').textContent = 'Encrypted content removed from the server.';
+    } catch (error) {
+      button.disabled = false; button.textContent = 'Destroy secret';
+      notify('Could not confirm destruction. Please try again.', true);
     }
   });
   function clearLink() { encodedKey = ''; currentLink = ''; history.replaceState(null, '', location.pathname); updateCommand(); }

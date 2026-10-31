@@ -123,6 +123,8 @@ textarea::placeholder { color: #6b7565; }
 }
 .primary { background: #293425; color: #eff7e7; }
 .primary:hover { background: #3c4b31; }
+.destroy { margin-top: 10px; background: #fff; color: #a13d2d; border: 1px solid #d9b3ac; }
+.destroy:hover:not(:disabled) { background: #fff5f3; }
 .card h2 {
   margin: 0 0 10px;
   font-size: 23px;

@@ -237,14 +237,15 @@ func (a *app) api(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	create := match[2] == "" && r.Method == "PUT"
+	destroy := match[2] == "" && r.Method == "DELETE"
 	consume := match[2] != "" && r.Method == "POST"
-	if !create && !consume {
-		allowed := "PUT"
+	if !create && !consume && !destroy {
+		allowed := "PUT, DELETE"
 		if match[2] != "" {
 			allowed = "POST"
 		}
 		w.Header().Set("Allow", allowed)
-		fail(w, 405, "Use PUT to create or POST /consume to reveal. GET never consumes a view.")
+		fail(w, 405, "Use PUT to create, DELETE to destroy, or POST /consume to reveal. GET never consumes a view.")
 		return
 	}
 	if create {
@@ -273,6 +274,14 @@ func (a *app) api(w http.ResponseWriter, r *http.Request) {
 		default:
 			writeJSON(w, 201, map[string]any{"id": match[1], "path": "/s/" + match[1], "expiresAt": e.ExpiresAt, "maxViews": e.MaxViews})
 		}
+		return
+	}
+	if destroy {
+		if err := a.store.destroy(match[1]); err != nil {
+			fail(w, 500, "Storage unavailable.")
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
 		return
 	}
 	e, remaining, err := a.store.consume(match[1])

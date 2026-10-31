@@ -148,6 +148,36 @@ func TestConcurrentConsumes(t *testing.T) {
 		})
 	}
 }
+func TestDestroySecret(t *testing.T) {
+	s, a := testApp(t)
+	id, e, _ := encrypted(t, 3)
+	path := "/api/v1/secrets/" + id
+	if r := request(a, "PUT", path, e); r.Code != 201 {
+		t.Fatal(r.Code)
+	}
+	if r := request(a, "POST", path+"/consume", nil); r.Code != 200 {
+		t.Fatal(r.Code)
+	}
+	for range 2 {
+		if r := request(a, "DELETE", path, nil); r.Code != 204 {
+			t.Fatal(r.Code, r.Body.String())
+		}
+	}
+	if r := request(a, "POST", path+"/consume", nil); r.Code != 410 {
+		t.Fatal(r.Code)
+	}
+	if r := request(a, "PUT", path, e); r.Code != 409 {
+		t.Fatal(r.Code)
+	}
+	stored, err := os.ReadFile(s.path(id))
+	if err != nil || bytes.Contains(stored, []byte(e.Ciphertext)) {
+		t.Fatal("ciphertext retained", err)
+	}
+	otherID, _, _ := encrypted(t, 1)
+	if r := request(a, "DELETE", "/api/v1/secrets/"+otherID, nil); r.Code != 204 {
+		t.Fatal(r.Code)
+	}
+}
 func TestRestartExpiryAndLock(t *testing.T) {
 	dir := t.TempDir()
 	s, err := openStore(dir)
