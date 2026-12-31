@@ -54,7 +54,7 @@ The complete link is a bearer credential. Command arguments, terminal history, t
 
 ## API and agents
 
-`/llms.txt` (also `/llm.txt`) describes discovery, the exact encryption protocol, and safe consumption behavior.
+`/llms.txt` (also `/llm.txt`) starts with copy-paste Node.js 22+ commands that read the secret from stdin, encrypt it locally without packages, and print only the link; a matching receive command decrypts locally and prints plaintext. Equivalent Python 3 commands (requiring the `cryptography` package), the npx fallback, the exact encryption protocol, and safe consumption behavior follow. The server still receives only ciphertext.
 
 | Method | Path | Result |
 | --- | --- | --- |
@@ -105,7 +105,7 @@ make build
 make test
 ```
 
-Go tests cover concurrent reveal limits, durable consumption across restarts, process locking, expiry/cleanup, validation, rate limits, security headers, embedded assets, and the npm archive. Node tests check encryption interoperability and authentication against modified ciphertext, IDs, metadata, and keys. End-to-end client tests launch the built binary and exercise the actual npx package, including creation and retrieval.
+Go tests cover concurrent reveal limits, durable consumption across restarts, process locking, expiry/cleanup, validation, rate limits, security headers, embedded assets, and the npm archive. Node tests check encryption interoperability and authentication against modified ciphertext, IDs, metadata, and keys. End-to-end client tests launch the built binary and exercise the actual npx package, including creation and retrieval. They also extract the copy-paste commands served at `/llms.txt` and verify that they post and receive secrets end-to-end, reject malformed keys without consuming a view, and report spent links as unavailable.
 
 The Go server uses only the standard library. `CGO_ENABLED=0 go build` produces a single portable binary for the selected platform, including all website and client assets. Cross-compile, for example:
 

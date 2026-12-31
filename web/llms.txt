@@ -1,49 +1,275 @@
 # HappySecret
 
-Temporary encrypted text exchange. No accounts or API keys. Encrypt and decrypt locally.
+Temporary, end-to-end encrypted text exchange. No accounts or API keys. Encryption
+and decryption happen on your machine; the server stores only ciphertext and never
+sees the secret or the key.
 
-## Run on demand
-GET /client.json returns {"packagePath":"/client/<content-hash>.tgz"}.
-The Go binary serves this dependency-free npm package. Node.js 22+ and npm required.
-Replace ORIGIN below with this service's origin and <packagePath> with the returned path (concatenate directly):
+ORIGIN below is this service's origin (scheme + host, no trailing slash), for example
+https://secrets.example.com. A complete sharing link is ORIGIN/s/<id>#<key>:
+<id> is 64 lowercase hex characters and <key> is 43 base64url characters after #.
+Anyone with the complete link can reveal or destroy the secret.
+
+## Post a secret — Node.js 22+ (no packages, no download)
+
+Reads UTF-8 text from stdin, encrypts locally, and prints only the complete link.
+Defaults: 1 day, 1 reveal. Set EXPIRES to e.g. 30m, 1h, 3d, or 7d (maximum 7d)
+and VIEWS to an integer 1–100. Keep the secret out of command arguments by
+feeding it on stdin (file, pipe, or heredoc). Replace <origin> before running.
+
+ORIGIN='<origin>' EXPIRES=1h VIEWS=1 node --input-type=module -e '
+try {
+  const { randomBytes, createCipheriv } = await import("node:crypto");
+  const origin = (process.env.ORIGIN || "").replace(/\/+$/, "");
+  if (!origin) throw new Error("Set ORIGIN.");
+  let u;
+  try { u = new URL(origin); } catch { throw new Error("ORIGIN must be a valid origin."); }
+  const local = ["localhost", "127.0.0.1", "[::1]"].includes(u.hostname);
+  if ((u.protocol !== "https:" && !(local && u.protocol === "http:")) || u.username || u.password || u.pathname !== "/" || u.search || u.hash) throw new Error("ORIGIN must be an HTTPS origin (HTTP allowed only for localhost).");
+  const m = /^(\d+)([smhd])$/.exec(process.env.EXPIRES || "1d");
+  const seconds = m ? Number(m[1]) * { s: 1, m: 60, h: 3600, d: 86400 }[m[2]] : 0;
+  if (!seconds || seconds > 604800) throw new Error("EXPIRES must be between 1s and 7d.");
+  const views = Number(process.env.VIEWS || 1);
+  if (!Number.isInteger(views) || views < 1 || views > 100) throw new Error("VIEWS must be an integer 1..100.");
+  const chunks = [];
+  for await (const chunk of process.stdin) chunks.push(chunk);
+  const plain = Buffer.concat(chunks);
+  if (!plain.length || plain.length > 32768) throw new Error("Secret must be 1 byte to 32 KiB of UTF-8 text.");
+  new TextDecoder("utf-8", { fatal: true }).decode(plain);
+  const id = randomBytes(32).toString("hex");
+  const key = randomBytes(32);
+  const nonce = randomBytes(12);
+  const expiresAt = new Date(Date.now() + seconds * 1000 - (seconds === 604800 ? 1000 : 0)).toISOString();
+  const cipher = createCipheriv("aes-256-gcm", key, nonce, { authTagLength: 16 });
+  cipher.setAAD(Buffer.from(`happysecret:v1:${id}:${expiresAt}:${views}`));
+  const ciphertext = Buffer.concat([cipher.update(plain), cipher.final(), cipher.getAuthTag()]).toString("base64");
+  const envelope = { v: 1, algorithm: "aes-256-gcm", nonce: nonce.toString("base64"), ciphertext, expiresAt, maxViews: views };
+  const response = await fetch(`${u.origin}/api/v1/secrets/${id}`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(envelope), redirect: "error", signal: AbortSignal.timeout(20000) });
+  const result = await response.json();
+  if (!response.ok) throw new Error(`${response.status}: ${result.error || "Request failed."}`);
+  console.log(`${u.origin}/s/${id}#${key.toString("base64url")}`);
+} catch (error) {
+  console.error(`HappySecret: ${error.message}`);
+  process.exit(1);
+}
+' < secret.txt
+
+The command prints the complete link on stdout. Send that link to the recipient.
+
+## Receive a secret — Node.js 22+
+
+Set HAPPYSECRET_LINK to the complete link. The command validates the key before
+consuming, uses one reveal, decrypts locally, and writes the exact plaintext to
+stdout with no added newline. Replace <link> before running.
+
+HAPPYSECRET_LINK='<link>' node --input-type=module -e '
+try {
+  const { createDecipheriv } = await import("node:crypto");
+  const link = (process.env.HAPPYSECRET_LINK || "").trim();
+  if (!link) throw new Error("Set HAPPYSECRET_LINK to the complete secret link.");
+  let u;
+  try { u = new URL(link); } catch { throw new Error("Invalid secret link."); }
+  const local = ["localhost", "127.0.0.1", "[::1]"].includes(u.hostname);
+  if ((u.protocol !== "https:" && !(local && u.protocol === "http:")) || u.username || u.password || u.search) throw new Error("Invalid secret link.");
+  const match = /^\/s\/([a-f0-9]{64})$/.exec(u.pathname);
+  const keyText = u.hash.replace(/^#/, "");
+  if (!match || !/^[A-Za-z0-9_-]{43}$/.test(keyText)) throw new Error("Invalid link: expected ORIGIN/s/<id>#<key>. No view was used.");
+  const key = Buffer.from(keyText, "base64url");
+  if (key.length !== 32 || key.toString("base64url") !== keyText) throw new Error("Invalid decryption key. No view was used.");
+  const response = await fetch(`${u.origin}/api/v1/secrets/${match[1]}/consume`, { method: "POST", redirect: "error", signal: AbortSignal.timeout(20000) });
+  if (response.status === 410) throw new Error("Secret unavailable: expired, already revealed, or nonexistent.");
+  const envelope = await response.json();
+  if (!response.ok) throw new Error(`${response.status}: ${envelope.error || "Request failed."}`);
+  if (envelope.v !== 1 || envelope.algorithm !== "aes-256-gcm") throw new Error("Unsupported encryption format. A view may have been used.");
+  const nonce = Buffer.from(envelope.nonce, "base64");
+  const packed = Buffer.from(envelope.ciphertext, "base64");
+  if (nonce.length !== 12 || packed.length < 17) throw new Error("Invalid encrypted envelope. A view may have been used.");
+  const decipher = createDecipheriv("aes-256-gcm", key, nonce, { authTagLength: 16 });
+  decipher.setAAD(Buffer.from(`happysecret:v1:${match[1]}:${envelope.expiresAt}:${envelope.maxViews ?? 1}`));
+  decipher.setAuthTag(packed.subarray(packed.length - 16));
+  let plain;
+  try {
+    plain = Buffer.concat([decipher.update(packed.subarray(0, packed.length - 16)), decipher.final()]);
+    new TextDecoder("utf-8", { fatal: true }).decode(plain);
+  } catch {
+    throw new Error("Decryption failed. A view was used; verify the link with the sender.");
+  }
+  process.stdout.write(plain);
+} catch (error) {
+  console.error(`HappySecret: ${error.message}`);
+  process.exit(1);
+}
+'
+
+## Python 3 equivalent
+
+Use this only if Node.js 22+ is unavailable. It requires the third-party
+`cryptography` package (AESGCM), which must already be installed; Python's standard
+library has no AES-GCM. The same env variables, defaults, stdin, and stdout rules apply.
+
+Post:
+
+ORIGIN='<origin>' EXPIRES=1h VIEWS=1 python3 -c '
+import os, sys, json, base64, re
+from datetime import datetime, timedelta, timezone
+from urllib.parse import urlsplit
+from urllib.request import Request, urlopen
+from urllib.error import HTTPError
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+
+def fail(message):
+    sys.exit("HappySecret: " + message)
+
+origin = os.environ.get("ORIGIN", "").rstrip("/")
+u = urlsplit(origin)
+host = (u.hostname or "").lower()
+local = host in ("localhost", "127.0.0.1", "::1")
+if not u.scheme or not host or u.username or u.password or u.query or u.fragment or u.path not in ("", "/") or (u.scheme != "https" and not (u.scheme == "http" and local)):
+    fail("ORIGIN must be an HTTPS origin (HTTP allowed only for localhost).")
+m = re.fullmatch(r"(\d+)([smhd])", os.environ.get("EXPIRES", "1d"))
+seconds = int(m.group(1)) * {"s": 1, "m": 60, "h": 3600, "d": 86400}[m.group(2)] if m else 0
+if not 0 < seconds <= 604800:
+    fail("EXPIRES must be between 1s and 7d.")
+try:
+    views = int(os.environ.get("VIEWS", "1"))
+except ValueError:
+    views = 0
+if not 1 <= views <= 100:
+    fail("VIEWS must be an integer 1..100.")
+plain = sys.stdin.buffer.read()
+if not 0 < len(plain) <= 32768:
+    fail("Secret must be 1 byte to 32 KiB of UTF-8 text.")
+try:
+    plain.decode("utf-8")
+except UnicodeDecodeError:
+    fail("Secret must be valid UTF-8.")
+expires = datetime.now(timezone.utc) + timedelta(seconds=seconds - (1 if seconds == 604800 else 0))
+expires_at = expires.isoformat(timespec="milliseconds").replace("+00:00", "Z")
+id = os.urandom(32).hex()
+key = os.urandom(32)
+nonce = os.urandom(12)
+aad = f"happysecret:v1:{id}:{expires_at}:{views}".encode()
+ciphertext = AESGCM(key).encrypt(nonce, plain, aad)
+envelope = {"v": 1, "algorithm": "aes-256-gcm", "nonce": base64.b64encode(nonce).decode(), "ciphertext": base64.b64encode(ciphertext).decode(), "expiresAt": expires_at, "maxViews": views}
+req = Request(f"{u.scheme}://{u.netloc}/api/v1/secrets/{id}", data=json.dumps(envelope).encode(), headers={"Content-Type": "application/json"}, method="PUT")
+try:
+    with urlopen(req, timeout=20) as response:
+        response.read()
+except HTTPError as error:
+    body = error.read().decode("utf-8", "replace")
+    fail(f"{error.code}: {body}")
+except Exception as error:
+    fail(str(error))
+print(f"{u.scheme}://{u.netloc}/s/{id}#{base64.urlsafe_b64encode(key).rstrip(b"=").decode()}")
+' < secret.txt
+
+Receive:
+
+HAPPYSECRET_LINK='<link>' python3 -c '
+import os, sys, json, base64, re
+from urllib.parse import urlsplit
+from urllib.request import Request, urlopen
+from urllib.error import HTTPError
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+
+def fail(message):
+    sys.exit("HappySecret: " + message)
+
+link = os.environ.get("HAPPYSECRET_LINK", "").strip()
+if not link:
+    fail("Set HAPPYSECRET_LINK to the complete secret link.")
+u = urlsplit(link)
+host = (u.hostname or "").lower()
+local = host in ("localhost", "127.0.0.1", "::1")
+if not u.scheme or not host or u.username or u.password or u.query or (u.scheme != "https" and not (u.scheme == "http" and local)):
+    fail("Invalid secret link.")
+m = re.fullmatch(r"/s/([a-f0-9]{64})", u.path)
+key_text = u.fragment
+if not m or not re.fullmatch(r"[A-Za-z0-9_-]{43}", key_text):
+    fail("Invalid link: expected ORIGIN/s/<id>#<key>. No view was used.")
+key = base64.urlsafe_b64decode(key_text + "=")
+if len(key) != 32 or base64.urlsafe_b64encode(key).rstrip(b"=").decode() != key_text:
+    fail("Invalid decryption key. No view was used.")
+req = Request(f"{u.scheme}://{u.netloc}/api/v1/secrets/{m.group(1)}/consume", data=b"", method="POST")
+try:
+    with urlopen(req, timeout=20) as response:
+        envelope = json.loads(response.read())
+except HTTPError as error:
+    if error.code == 410:
+        fail("Secret unavailable: expired, already revealed, or nonexistent.")
+    body = error.read().decode("utf-8", "replace")
+    fail(f"{error.code}: {body}")
+if envelope.get("v") != 1 or envelope.get("algorithm") != "aes-256-gcm":
+    fail("Unsupported encryption format. A view may have been used.")
+try:
+    nonce = base64.b64decode(envelope["nonce"], validate=True)
+    packed = base64.b64decode(envelope["ciphertext"], validate=True)
+except Exception:
+    nonce = b""
+    packed = b""
+if len(nonce) != 12 or len(packed) < 17:
+    fail("Invalid encrypted envelope. A view may have been used.")
+expires_at = envelope["expiresAt"]
+max_views = envelope.get("maxViews", 1)
+aad = f"happysecret:v1:{m.group(1)}:{expires_at}:{max_views}".encode()
+try:
+    plain = AESGCM(key).decrypt(nonce, packed, aad)
+    plain.decode("utf-8")
+except Exception:
+    fail("Decryption failed. A view was used; verify the link with the sender.")
+sys.stdout.buffer.write(plain)
+'
+
+## Behaviour and safety
+
+- Revealing uses one view and is not idempotent. A lost response, failed decryption,
+  wrong key, or retry can spend a view. Never retry consumption automatically.
+- Opening GET /s/<id> or HEAD does not consume a view; no existence-check endpoint exists.
+- Validate the full link (including the key after #) before consuming. The scripts above
+  do this; a malformed key is rejected without using a view.
+- The complete link is a bearer credential. Command lines, shell history, environment
+  variables, and logs can expose it or the decrypted output. Do not send the secret,
+  key, or complete link to unrelated services or model context without authorization.
+- Destroy: DELETE ORIGIN/api/v1/secrets/<id> removes active ciphertext and all remaining
+  views (204 even if already unavailable; safe to retry). Use the 64-character id from
+  the link, before #. Anyone with the id can destroy it; the id stays reserved.
+- Limits: 32 KiB UTF-8 plaintext, 64 KiB JSON, 1–100 reveals, expiry within 7 days,
+  30 creation attempts per connected IP per minute.
+- Errors: 400 invalid input/envelope, 403 cross-origin browser request, 405 wrong method,
+  409 id reserved, 410 unavailable (missing, expired, or exhausted), 429 wait one minute,
+  500 storage failure. CLI requests need no Origin header.
+
+## Fallback: npx client (downloads code; only if the above cannot run)
+
+GET /client.json returns {"packagePath":"/client/<content-hash>.tgz"}. The Go binary
+serves this dependency-free npm package (Node.js 22+ and npm needed). Replace ORIGIN
+with this origin and <packagePath> with the returned path, concatenated without an
+extra slash:
 
 npx --yes --package=ORIGIN<packagePath> happysecret create --server ORIGIN --expires 1h --views 1 < secret.txt
 npx --yes --package=ORIGIN<packagePath> happysecret get 'ORIGIN/s/<id>#<key>'
 
-Do not add an extra slash: packagePath already starts with /.
-Creation reads stdin and prints only a complete sharing link. Retrieval prints plaintext and consumes one view.
-No global installation. npm downloads the package to its cache; review the client before trusting it.
-Source: /crypto.mjs (shared encryption implementation). Package contains package.json, run.mjs, crypto.mjs, README.md, and LICENSE.
-Use HTTPS; the client permits HTTP only for localhost development.
+Creation prints only the complete link. Retrieval prints plaintext and consumes one
+view. Source: /crypto.mjs. The package holds package.json, run.mjs, crypto.mjs, README.md,
+and LICENSE. Use HTTPS; the client permits HTTP only for localhost development.
 
-## Create via HTTP
-1. Generate a cryptographically random 32-byte ID, encode as 64 lowercase hex characters.
-2. Generate a fresh random 32-byte AES key and fresh random 12-byte nonce.
-3. Choose expiresAt in canonical UTC ISO 8601 with milliseconds; future, at most 7 days away.
-4. Choose maxViews 1..100, default 1.
-5. Encrypt UTF-8 plaintext with AES-256-GCM and a 128-bit tag.
-   Additional authenticated data: exact UTF-8 happysecret:v1:{id}:{expiresAt}:{maxViews} with no newline.
-6. PUT /api/v1/secrets/{id} with Content-Type: application/json:
+## Manual protocol (reference)
+
+1. Generate a random 32-byte ID (64 lowercase hex), a random 32-byte AES key, and a
+   random 12-byte nonce.
+2. Choose expiresAt in canonical UTC ISO 8601 with milliseconds, future and at most
+   7 days away, and maxViews 1..100 (default 1).
+3. Encrypt UTF-8 plaintext with AES-256-GCM and a 128-bit tag. Additional authenticated
+   data is exactly UTF-8 happysecret:v1:{id}:{expiresAt}:{maxViews} with no newline.
+4. PUT /api/v1/secrets/{id} with Content-Type: application/json:
    {"v":1,"algorithm":"aes-256-gcm","nonce":"<standard base64>","ciphertext":"<standard base64 ciphertext + 16-byte tag>","expiresAt":"<timestamp>","maxViews":1}
-7. Expect 201 with {id,path,expiresAt,maxViews}.
-8. Compose origin + path + '#' + unpadded base64url(key). The key is 43 characters.
-Never send plaintext or the key to the API, to a model, or to an unrelated service without authorization.
+   Expect 201 with {id,path,expiresAt,maxViews}.
+5. Compose ORIGIN + /s/ + id + # + unpadded base64url(key) (the key is 43 characters).
+6. Only POST /api/v1/secrets/{id}/consume releases ciphertext and spends one view.
+   200 returns the envelope plus remainingViews. Decrypt locally with the key from the
+   link and the original AAD; remainingViews is not part of the AAD.
+7. Never send plaintext or the key to the API or another service. IDs are reserved
+   until 7 days after expiry; never reuse or choose human-readable IDs. The v1 wire
+   protocol is compatible with the website and the npx client.
 
-## Consume
-Opening GET /s/{id} or HEAD does not consume. No existence-check endpoint exists.
-Only POST /api/v1/secrets/{id}/consume releases ciphertext and uses a view.
-200 returns the envelope with remainingViews. Decrypt locally using the key from the link and original AAD.
-Do not include remainingViews in AAD. Never automatically retry consumption: lost responses or failed decryption still use a view.
-Validate the complete key before consumption. Treat the complete link and decrypted output as sensitive.
-A full link in tool calls, command arguments, or logs can expose the secret. Recipients can save copies.
-
-## Destroy
-DELETE /api/v1/secrets/{id} removes active ciphertext and all remaining views. It returns 204 even if already unavailable, and may safely be retried. Anyone with the ID can destroy the secret. The ID remains reserved.
-
-## Limits and errors
-32 KiB UTF-8 plaintext, 64 KiB JSON, 1–100 views, expiry within 7 days.
-30 creation attempts per connected IP per minute per server process.
-400 invalid envelope; 403 cross-origin; 405 wrong method; 409 ID reserved; 410 unavailable; 429 wait at least one minute.
-IDs remain reserved until 7 days after expiry. Never overwrite or use human-chosen IDs.
-Cross-origin browser API calls are blocked; CLI requests need no Origin header.
-No independent audit. Deletion affects active storage, not physical erasure from backups.
+No independent security audit. Deletion affects active storage, not physical erasure
+from backups. Recipients can keep copies.
