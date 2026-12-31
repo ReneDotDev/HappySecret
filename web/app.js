@@ -31,6 +31,7 @@ $('expiry').addEventListener('change', () => {
 $('views').addEventListener('change', updateCommand);
 message.addEventListener('input', () => {
   const size = new TextEncoder().encode(message.value).length;
+  $('size-note').hidden = size < MAX_BYTES * 0.9;
   $('size-note').textContent = `${(size/1024).toFixed(1)} / 32 KiB`;
   message.setCustomValidity(size > MAX_BYTES ? 'The secret must be no larger than 32 KiB.' : '');
 });
@@ -71,14 +72,14 @@ fetch('/client.json', { cache: 'no-store' }).then(responseJson).then(config => {
 $('copy-command').addEventListener('click', () => copy($('command').textContent, $('copy-command')));
 form.addEventListener('submit', async event => {
   event.preventDefault();
-  const button = $('create-button');
-  button.disabled = true; button.textContent = 'Encrypting…'; notify('');
+  const button = $('create-button'), label = $('create-label');
+  button.disabled = true; label.textContent = 'Encrypting…'; notify('');
   try {
     const expires = $('expiry').value === 'custom' ? new Date($('expiry-date').value).getTime() : Date.now() + Number($('expiry').value) * 1000;
     if (!Number.isFinite(expires) || expires < Date.now() + 5000 || expires > Date.now() + 7 * 86400000) throw new Error('Choose a future expiration within 7 days.');
     const expiresAt = new Date(expires).toISOString(), maxViews = Number($('views').value);
     const { id, key, envelope } = await encryptSecret(message.value, { expiresAt, maxViews });
-    button.textContent = 'Creating link…';
+    label.textContent = 'Creating link…';
     await responseJson(await fetch(`/api/v1/secrets/${id}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(envelope), cache: 'no-store', referrerPolicy: 'no-referrer', signal: AbortSignal.timeout(20000), redirect: 'error' }));
     currentLink = `${location.origin}/s/${id}#${key}`;
     $('share-link').value = currentLink;
@@ -86,7 +87,7 @@ form.addEventListener('submit', async event => {
     message.value = ''; message.dispatchEvent(new Event('input'));
     selectPanel('created-panel'); commandMode = 'receive'; updateCommand(); $('copy-link').focus();
   } catch (error) { notify(error.message || 'Unable to create this secret.', true); }
-  finally { button.disabled = false; button.textContent = 'Create secret link'; }
+  finally { button.disabled = false; label.textContent = 'Create link'; }
 });
 $('copy-link').addEventListener('click', () => copy($('share-link').value, $('copy-link')));
 $('share-link').addEventListener('click', () => $('share-link').select());

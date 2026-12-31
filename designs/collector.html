@@ -1,0 +1,31 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>HappySecret · Design review</title>
+<style>
+*{box-sizing:border-box}body{margin:0;font:14px -apple-system,BlinkMacSystemFont,"Helvetica Neue",Arial,sans-serif;color:var(--foreground,#788497)}main{max-width:980px;margin:auto}h2{font-size:14px;font-weight:550;margin:22px 0 11px}h2:first-child{margin-top:4px}section{border-radius:var(--radius,14px);padding:48px 6%;background:var(--bg);color:#f5f7ff;container-type:inline-size}
+.a{--bg:radial-gradient(ellipse at 50% 0%,#243752,transparent 65%),#172233;--accent:#94c4ff;--line:#41526a;--sub:#b5c5d9;--input:#111c2c;text-align:center}
+.b{--bg:#252829;--accent:#97e2ca;--line:#464c4c;--sub:#bcc6c4;--input:#1c1f20}
+.c{--bg:#26263b;--accent:#c6bbff;--line:#53516c;--sub:#c0bfd6;--input:#1e1e31}
+article{max-width:470px;margin:auto}.b article{max-width:530px}.c article{max-width:760px;display:grid;grid-template-columns:4fr 5fr;gap:7%;align-items:center}
+svg{width:17px;height:17px;flex:none;fill:none;stroke:currentColor;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round}.brand{display:flex;align-items:center;gap:7px;font-size:15px;font-weight:600;letter-spacing:-.4px;margin-bottom:24px}.brand svg{color:var(--accent);width:23px;height:23px;stroke-width:2.6}.a .brand{justify-content:center;margin-bottom:17px}
+h1{font-size:36px;letter-spacing:-1.45px;margin:0;line-height:1.08}.b h1{font-size:32px}.c h1{font:normal 47px/1 Georgia,serif;letter-spacing:-1.6px;max-width:220px}
+p{font-size:15px;line-height:1.5;color:var(--sub);margin:12px 0 25px;max-width:455px}.a p{margin-inline:auto;max-width:410px}.c p{margin-bottom:0}
+textarea,button,select{font:inherit;color:inherit;border:0;background:none}textarea{display:block;width:100%;height:126px;background:var(--input);border:1px solid var(--line);border-radius:12px;resize:none;padding:17px;font-size:15px;line-height:1.5}textarea::placeholder{color:var(--sub);opacity:.74}
+button,.setting,.row{display:flex;align-items:center;justify-content:center;gap:8px}button{background:var(--accent);color:var(--input);font-weight:600;min-height:45px;padding:0 18px;border-radius:10px;width:100%;cursor:pointer}button:hover{filter:brightness(1.07)}:focus-visible{outline:2px solid var(--accent);outline-offset:2px}.row{margin:16px 0 20px;gap:24px}.setting{color:var(--sub);font-size:13px;position:relative;white-space:nowrap}select{appearance:none;cursor:pointer;padding:6px 17px 6px 0;color:#f2f4ff;font-weight:500;max-width:110px}.setting svg:last-child{pointer-events:none;width:13px;position:absolute;right:0;color:var(--sub)}option{background:var(--input)}
+.b .box{background:var(--input);border:1px solid var(--line);border-radius:14px;padding:0 14px 13px}.b textarea{border:0;height:120px;padding-inline:3px}.b .row{margin:0;gap:18px;justify-content:flex-start}.b button{margin-left:auto;width:auto;border-radius:22px;min-height:39px}.b select{font-size:14px}
+.c .row{flex-direction:column;gap:0;margin:8px 0 18px}.c .setting{width:100%;justify-content:flex-start;padding:6px 0;border-bottom:1px solid var(--line)}.c select{margin-left:auto}.c textarea{height:135px}.c button{border-radius:7px}
+@container(max-width:525px){.c article{display:block}.c h1{max-width:none;font-size:35px}.c p{margin-bottom:21px}.brand{margin-bottom:16px}}
+@container(max-width:390px){.row{gap:14px}.a .setting>svg:first-child{display:none}.b .row{flex-wrap:wrap;justify-content:center;gap:10px 24px}.b button{width:100%}h1,.b h1{font-size:29px}.setting{gap:4px}p{font-size:14px}}
+@media(max-width:500px){section{padding:30px 16px}textarea{font-size:16px}}
+</style>
+<main></main>
+<script>
+const icons={brand:'M12 2v20M2 12h20M5 5l14 14M5 19 19 5',clock:'M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M12 6v6l4 2',eye:'M2 12Q12 -3 22 12Q12 27 2 12ZM15 12a3 3 0 1 1-6 0 3 3 0 1 1 6 0',down:'M6 9l6 6 6-6',arrow:'M4 12h16m-6-6 6 6-6 6',link:'M10 13a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-2 2M14 11a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l2-2'};
+function icon(key){return '<svg aria-hidden="true" viewBox="0 0 24 24"><path d="'+icons[key]+'"/></svg>'}
+function setting(key,label,values,compact){return '<label class="setting">'+icon(key)+(compact?'':label)+'<select aria-label="'+label+'">'+values.map(x=>'<option>'+x+'</option>').join('')+'</select>'+icon('down')+'</label>'}
+for(const [id,title,heading,copy] of [
+['a','A · Midnight blue','Share a secret','Share a password or note with an expiring link. Your browser encrypts it first. The server never receives it in plain text.'],
+['b','B · Graphite','Share a secret','Create an expiring link for a password or note. Your device encrypts it so the server never receives it in plain text.'],
+['c','C · Soft indigo','Share a secret','Send an encrypted note with an expiring link. The server never receives your note in plain text.']]){
+const compact=id==='b',btn='<button type="button" title="Design preview only">'+(id==='a'?icon('link'):'')+'Create link'+(id==='a'?'':icon('arrow'))+'</button>';
+document.querySelector('main').insertAdjacentHTML('beforeend','<h2>'+title+'</h2><section class="'+id+'"><article><div><div class="brand">'+icon('brand')+'happysecret</div><h1>'+heading+'</h1><p>'+copy+'</p></div><div class="box"><textarea aria-label="Secret" placeholder="Type or paste your secret…" autocomplete="off" spellcheck="false"></textarea><div class="row">'+setting('clock','Expires in',['1 day','1 hour','3 days','7 days'],compact)+setting('eye','Reveals',compact?['1 view','3 views','5 views','10 views','100 views']:['Once','3 times','5 times','10 times','100 times'],compact)+(compact?btn:'')+'</div>'+(compact?'':btn)+'</div></article></section>')
+}
+</script></html>
